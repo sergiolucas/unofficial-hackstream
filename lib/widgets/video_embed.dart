@@ -35,9 +35,8 @@ class _VideoEmbedState extends State<VideoEmbed> {
       ..setBackgroundColor(Colors.black)
       ..setNavigationDelegate(NavigationDelegate(
         onPageFinished: (_) async {
-          // Siempre forzar calidad máxima
+          await _injectCookieAcceptScript();
           await _injectMaxQualityScript();
-          // En modo shorts además ocultar controles y hacer cover-fit
           if (widget.shortsMode) await _injectShortsScript();
           if (mounted) setState(() => _isLoading = false);
         },
@@ -70,6 +69,60 @@ class _VideoEmbedState extends State<VideoEmbed> {
     params['autoplay'] = '1';
     if (widget.shortsMode) params['controls'] = 'false';
     return uri.replace(queryParameters: params).toString();
+  }
+
+  /// Rechaza automáticamente el banner de cookies de Odysee
+  Future<void> _injectCookieAcceptScript() async {
+    await _controller.runJavaScript(r'''
+      (function() {
+        // Pre-establecer rechazo en localStorage
+        try {
+          localStorage.setItem('gdprAgreement', 'false');
+          localStorage.setItem('cookieConsent', 'false');
+          localStorage.setItem('gdpr_accepted', 'false');
+        } catch(e) {}
+
+        function clickReject() {
+          // 1. Selectores específicos de rechazo (Odysee / cookiebot / OneTrust)
+          var candidates = [
+            '[data-tid="banner-decline"]',
+            '[data-testid="cookie-reject"]',
+            '#onetrust-reject-all-handler',
+            '.CybotCookiebotDialogBodyButtonDecline',
+            '[class*="reject"][class*="cookie" i]',
+            '[class*="decline"][class*="cookie" i]',
+            '[class*="cookie"][class*="reject" i]',
+            '[class*="cookie"][class*="decline" i]',
+            '[class*="deny"][class*="cookie" i]',
+          ];
+          for (var i = 0; i < candidates.length; i++) {
+            var el = document.querySelector(candidates[i]);
+            if (el) { el.click(); return true; }
+          }
+
+          // 2. Buscar por texto del botón (includes para tolerar espacios/hijos)
+          var btns = document.querySelectorAll('button, a[role="button"]');
+          var keywords = ['reject all', 'decline all', 'reject', 'decline',
+                          'deny', 'no thanks', 'rechazar todo', 'rechazar',
+                          'no, thanks', 'refuse'];
+          for (var j = 0; j < btns.length; j++) {
+            var t = btns[j].textContent.trim().toLowerCase();
+            for (var k = 0; k < keywords.length; k++) {
+              if (t.includes(keywords[k])) { btns[j].click(); return true; }
+            }
+          }
+          return false;
+        }
+
+        if (!clickReject()) {
+          var obs = new MutationObserver(function(mutations, observer) {
+            if (clickReject()) observer.disconnect();
+          });
+          obs.observe(document.documentElement, { childList: true, subtree: true });
+          setTimeout(function() { obs.disconnect(); }, 10000);
+        }
+      })();
+    ''');
   }
 
   /// Espera a que el player de video.js inicialice y fuerza la calidad más alta
